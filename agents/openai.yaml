@@ -1,0 +1,3 @@
+interface:
+  display_name: "论文参考驱动的科研绘图"
+  short_description: "从参考图拆解到真实数据绘图、局部确认与渲染核验，默认少文字和有意义的图标"
