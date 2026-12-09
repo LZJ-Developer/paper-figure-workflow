@@ -93,7 +93,7 @@ print_report(issues)
 | 读图发现 | 回改动作 |
 |---|---|
 | 中文/符号缺字方框 | `setup_style(lang='zh')`（中文）；查 `setup_style.py --list-fonts`；负号方框确认 `axes.unicode_minus=False` |
-| 文字被裁切 | `layout_tools.finalize_figure(fig)`；导出 `bbox_inches='tight'`；标题过长则换行/缩短 |
+| 文字被裁切 | 先调布局边距、换行或缩短；固定期刊尺寸时不默认用 `bbox_inches='tight'`，它会改变最终宽高 |
 | 图例压住数据 | `ax.legend(loc=..., bbox_to_anchor=(1.02,1), frameon=False)` 移到图外；或直接末端标注代替图例 |
 | 标注文字互相叠 | 调整 `xytext` 偏移；或用 `adjustText`；减少标注数量（只标关键的） |
 | x 轴刻度重叠 | `ax.tick_params(axis='x', rotation=30)`；减少刻度数；缩短标签 |

@@ -1,12 +1,14 @@
 # paper-figure-workflow
 
-一个从参考论文图出发，用自己的数据绘制科研多面板图的中文 Codex skill。大幅改图时，先用真实数据做一个代表性 panel，确认科学问题、图型与可读性后，再扩展整图。交付包括绘图代码、可编辑的矢量图与预览。
+一个从参考论文图出发，用自身数据绘制期刊图并交付可编辑 PPT 的中文 Codex skill。PPT 中文字、数据与简单结构为原生对象；照片、显微图和复杂插画直接插入 PNG/JPG，禁止转形状，仅简单图标允许图像矢量化。本地个人版保留上游七步流程：读基线 → 调研参考 → 结构描述与数据核验 → 代码样稿 → 整图 → 渲染对照修订 → 双格式交付。大幅改图先做代表性 panel 自检，已授权完成整图时继续推进。详见 [主技能](SKILL.md) 与 [PPT 编辑能力边界](references/editable-ppt.md)。
+
+这是 [guandu52-oss/paper-figure-workflow](https://github.com/guandu52-oss/paper-figure-workflow) 的个人 fork，保留上游历史与许可证。参考调研、PPT 素材边界与绘图工具修复见当前技能及代码。
 
 ## 安装
 
 ```sh
 mkdir -p ~/.codex/skills
-git clone https://github.com/guandu52-oss/paper-figure-workflow.git ~/.codex/skills/paper-figure-workflow
+git clone https://github.com/LZJ-Developer/paper-figure-workflow.git ~/.codex/skills/paper-figure-workflow
 ```
 
 新开一个 Codex 对话，把参考图、源数据和现有绘图脚本交给它。例如：
@@ -14,6 +16,17 @@ git clone https://github.com/guandu52-oss/paper-figure-workflow.git ~/.codex/ski
 > 用 $paper-figure-workflow 改这张模型比较图。先看参考图里的配对方式，用我的逐样本结果画 panel b。标清误差线的含义，按论文实际栏宽导出 PDF 和 PNG 给我看。
 
 [工作流程](SKILL.md) · [面板规划](references/panel-planning.md) · [绘图工具与依赖](references/toolbox.md)
+
+## 本地验证
+
+使用隔离的 Python 环境，在仓库根目录运行：
+
+```sh
+python -m pip install -r resources/scipilot/requirements.txt
+python -m unittest discover -s tests -v
+```
+
+回归测试覆盖数据剖析、无效文件与缺解析依赖、PDF 字体、有效 DPI、导出尺寸和灰度预览等已复现问题。PPT 双输出示例及运行依赖见 [PPT 交付说明](references/editable-ppt.md)；示例使用合成数据，仅用于验证技术路径。原生 PowerPoint 打开、编辑、保存重开和视觉核验仍需在目标环境执行。仓库不配置 CI。
 
 ## 许可
 
