@@ -72,7 +72,9 @@ def _letter_sequence(n: int) -> list[str]:
 
 def _data_axes(fig) -> list:
     """只取真正的网格子图，排除 colorbar / inset（它们没有 subplotspec）。"""
-    return [ax for ax in fig.axes if ax.get_subplotspec() is not None]
+    return [ax for ax in fig.axes if ax.get_subplotspec() is not None
+            and getattr(ax, "_colorbar", None) is None
+            and ax.get_label() != "<colorbar>"]
 
 
 def add_panel_labels(

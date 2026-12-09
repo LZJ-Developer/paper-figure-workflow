@@ -61,6 +61,8 @@ TYPE_UNKNOWN = "unknown"
 
 def _detect_column_type(s: pd.Series) -> str:
     """识别一列的数据类型。规则按可靠性递降排序。"""
+    if s.dropna().empty:
+        return TYPE_UNKNOWN
     if pd.api.types.is_datetime64_any_dtype(s):
         return TYPE_DATETIME
     if pd.api.types.is_bool_dtype(s):
@@ -78,7 +80,7 @@ def _detect_column_type(s: pd.Series) -> str:
         if s.cat.ordered:
             return TYPE_ORDINAL
         return TYPE_CATEGORICAL
-    if pd.api.types.is_object_dtype(s):
+    if pd.api.types.is_object_dtype(s) or pd.api.types.is_string_dtype(s):
         # 尝试解析为时间（前 10 个非空值），失败也无所谓
         try:
             with warnings.catch_warnings():
@@ -93,7 +95,7 @@ def _detect_column_type(s: pd.Series) -> str:
             return TYPE_UNKNOWN
         # 不同值数量相对样本量很少 ⇒ 分类
         ratio = nunique / max(len(non_null), 1)
-        if nunique <= 30 and ratio < 0.5:
+        if nunique <= 30 and ratio <= 0.5:
             return TYPE_CATEGORICAL
         return TYPE_TEXT
     return TYPE_UNKNOWN
@@ -179,7 +181,7 @@ def _correlation_matrix(df: pd.DataFrame, cont_cols: list[str]) -> dict | None:
     """连续列之间的 Pearson 相关；不足两列返回 None。"""
     if len(cont_cols) < 2:
         return None
-    sub = df[cont_cols].dropna()
+    sub = df[cont_cols].replace([np.inf, -np.inf], np.nan).dropna()
     if sub.shape[0] < 5:
         return None
     corr = sub.corr(method="pearson")
@@ -188,14 +190,21 @@ def _correlation_matrix(df: pd.DataFrame, cont_cols: list[str]) -> dict | None:
     for i, a in enumerate(cols):
         for b in cols[i + 1:]:
             r = float(corr.loc[a, b])
-            pairs.append({"a": a, "b": b, "r": r,
-                          "magnitude": _label_r(r)})
-    pairs.sort(key=lambda x: -abs(x["r"]))
-    return {"columns": cols, "matrix": corr.round(3).to_dict(),
+            valid = math.isfinite(r)
+            pairs.append({"a": a, "b": b, "r": r if valid else None,
+                          "n": int(len(sub)), "magnitude": _label_r(r),
+                          "reason": None if valid else "undefined correlation (zero variance or non-finite result)"})
+    pairs.sort(key=lambda x: (x["r"] is None, -abs(x["r"]) if x["r"] is not None else 0))
+    matrix = {a: {b: float(v) if math.isfinite(v) else None for b, v in values.items()}
+              for a, values in corr.round(3).to_dict().items()}
+    return {"columns": cols, "matrix": matrix, "n_complete": int(len(sub)),
+            "missing_policy": "complete cases across listed continuous columns",
             "pairs_sorted": pairs}
 
 
 def _label_r(r: float) -> str:
+    if not math.isfinite(r):
+        return "unknown"
     a = abs(r)
     if a < 0.1:
         return "negligible"
@@ -359,6 +368,10 @@ def profile_data(source, group_cols: list[str] | None = None) -> dict:
 
     cont_cols = [c for c, m in cols_info.items() if m["type"] == TYPE_CONTINUOUS]
     correlation = _correlation_matrix(df, cont_cols)
+    if correlation:
+        for pair in correlation["pairs_sorted"]:
+            if pair["r"] is None:
+                warnings.append(f"Correlation {pair['a']} / {pair['b']} is undefined; check zero variance and finite paired observations.")
 
     info = {
         "source": path_label,
@@ -428,7 +441,8 @@ def render_report(info: dict) -> str:
         corr = info["correlation"]
         lines.append("## Correlations (Pearson, sorted by |r|)")
         for p in corr["pairs_sorted"][:10]:
-            lines.append(f"- `{p['a']}` ↔ `{p['b']}` : r = {p['r']:.3f} ({p['magnitude']})")
+            value = "undefined" if p["r"] is None else f"{p['r']:.3f}"
+            lines.append(f"- `{p['a']}` ↔ `{p['b']}` : r = {value} ({p['magnitude']}); n={p['n']}")
         if len(corr["pairs_sorted"]) > 10:
             lines.append(f"- ... +{len(corr['pairs_sorted']) - 10} more pairs")
         lines.append("")
@@ -470,7 +484,15 @@ def _cli() -> int:
             if isinstance(o, (np.ndarray, pd.Series)):
                 return o.tolist()
             return str(o)
-        json.dump(info, sys.stdout, ensure_ascii=False, indent=2, default=_default)
+        def _finite(obj):
+            if isinstance(obj, dict):
+                return {str(k): _finite(v) for k, v in obj.items()}
+            if isinstance(obj, (list, tuple)):
+                return [_finite(v) for v in obj]
+            if isinstance(obj, (float, np.floating)) and not math.isfinite(obj):
+                return None
+            return obj
+        json.dump(_finite(info), sys.stdout, ensure_ascii=False, indent=2, default=_default, allow_nan=False)
         sys.stdout.write("\n")
     else:
         print(render_report(info))

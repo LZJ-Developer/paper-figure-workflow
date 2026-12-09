@@ -1,264 +1,252 @@
-"""
-scipilot-figure-skill :: check_figure.py
-========================================
-Pre-submission figure compliance audit.
+"""Export checks. Strict mode blocks FAIL and UNKNOWN, not just crashes.
 
-逐文件检查：格式（矢量 vs 位图 vs 不允许的 JPEG）、像素尺寸/DPI、
-矢量 PDF 的字体嵌入类型（必须 TrueType/Type 42），输出问题清单。
-非破坏性——只读、不修改原图。
-
-Usage
------
-    from check_figure import check_figure, print_report
-    issues, info = check_figure("figs/fig1.pdf", min_dpi=300, target_inches=(3.5, 2.625))
-    print_report("figs/fig1.pdf", issues, info)
-
-CLI:
-    python check_figure.py figs/fig1.pdf figs/fig2.png --min-dpi 300
-    python check_figure.py figs/*.pdf --strict   # 任意 FAIL 即 exit 2
+PASS covers implemented checks only, not scientific or visual approval.
 """
 from __future__ import annotations
-
 import argparse
 import glob
+import math
 import os
+import re
 import sys
-from typing import Any
+import xml.etree.ElementTree as ET
 
-JPEG_FORMATS = {"jpg", "jpeg"}
+SEVERITY = {"INFO": 0, "WARN": 1, "UNKNOWN": 2, "FAIL": 3}
 VECTOR_FORMATS = {"pdf", "svg", "eps"}
 RASTER_OK_FORMATS = {"png", "tiff", "tif"}
-
-# Severity 序号越高越严重
-SEVERITY = {"INFO": 0, "WARN": 1, "FAIL": 2}
+JPEG_FORMATS = {"jpg", "jpeg"}
 
 
-def _ext(path: str) -> str:
-    return os.path.splitext(path)[1].lower().lstrip(".")
-
-
-def _check_raster(path: str, ext: str, min_dpi: int,
-                  target_inches: tuple[float, float] | None) -> tuple[list, dict]:
-    """位图（PNG/TIFF/JPEG）合规性检查。"""
-    issues: list[tuple[str, str]] = []
-    info: dict[str, Any] = {"category": "raster", "ext": ext}
-
+def _check_raster(path, ext, min_dpi, target_inches):
+    issues, info = [], {"category": "raster", "ext": ext}
     if ext in JPEG_FORMATS:
-        issues.append(("FAIL",
-                       "JPEG 不适合线条/文字类数据图（有损压缩）。"
-                       "改用 PDF/SVG（矢量）或 PNG/TIFF（位图）。"))
-
+        issues.append(("WARN", "JPEG is lossy; avoid it for text and line art."))
     try:
         from PIL import Image
     except ImportError:
-        issues.append(("INFO",
-                       "Pillow 未安装，跳过像素/DPI 检查："
-                       "pip install Pillow 后可启用。"))
-        return issues, info
-
+        return [("UNKNOWN", "Pillow unavailable; raster checks did not run.")], info
     try:
-        img = Image.open(path)
-        info["size_px"] = img.size  # (w, h)
-        dpi = img.info.get("dpi")
-        info["dpi"] = dpi
-    except Exception as e:
-        issues.append(("FAIL", f"无法读取图像：{e}"))
-        return issues, info
-
-    if dpi is None:
-        issues.append(("WARN",
-                       "文件未嵌入 DPI 元数据。期刊往往按 DPI 折算最终尺寸，"
-                       "请用 fig.savefig(dpi=300) 显式指定。"))
-    else:
-        dx = dpi[0] if isinstance(dpi, tuple) else dpi
-        # PIL roundtrips DPI as float and may give 299.9994 for a value saved
-        # at 300; round before compare to absorb that.
-        dx_rounded = round(float(dx))
-        if dx_rounded < min_dpi:
-            issues.append(("FAIL",
-                           f"DPI = {dx_rounded} 低于要求的 {min_dpi}。"
-                           "重新 savefig(dpi=...) 一次。"))
-        if target_inches is not None:
-            tw, th = target_inches
-            actual_w_in = info["size_px"][0] / float(dx)
-            actual_h_in = info["size_px"][1] / float(dx)
-            tol = 0.1  # 英寸容差
-            if abs(actual_w_in - tw) > tol or abs(actual_h_in - th) > tol:
-                issues.append((
-                    "WARN",
-                    f"实际尺寸 ≈ {actual_w_in:.2f}×{actual_h_in:.2f} in，"
-                    f"目标 {tw}×{th} in。请在画图时直接设 figsize=({tw}, {th})，"
-                    "不要在 Word/LaTeX 里二次缩放。"
-                ))
+        with Image.open(path) as im:
+            info["size_px"] = im.size
+            dpi = im.info.get("dpi")
+            info["dpi"] = dpi
+            im.load()
+        with Image.open(path) as im:
+            im.verify()
+    except Exception as exc:
+        return [("FAIL", f"Invalid raster file: {exc}")], info
+    measured = None
+    if dpi is not None:
+        measured = tuple(float(v) for v in (dpi[:2] if isinstance(dpi, (tuple, list)) else (dpi, dpi)))
+        if len(measured) != 2 or not all(math.isfinite(v) and v > 0 for v in measured):
+            issues.append(("FAIL", "Invalid DPI metadata."))
+            measured = None
+        elif min(round(v) for v in measured) < min_dpi:
+            issues.append(("FAIL", f"DPI x/y = {measured}; required >= {min_dpi} on both axes."))
+    if target_inches:
+        tw, th = target_inches
+        effective = (info["size_px"][0] / tw, info["size_px"][1] / th)
+        info["effective_dpi_at_target"] = effective
+        if min(round(v) for v in effective) < min_dpi:
+            issues.append(("FAIL", f"Effective DPI at target size = {effective}; required >= {min_dpi}."))
+        if measured:
+            physical = tuple(p / d for p, d in zip(info["size_px"], measured))
+            info["size_inches"] = physical
+            if any(abs(a-b) > 0.02 for a, b in zip(physical, target_inches)):
+                issues.append(("WARN", f"Metadata size {physical} differs from target {target_inches}."))
+    elif measured is None:
+        issues.append(("UNKNOWN", "DPI unavailable; supply intended print width and height."))
+    info["checks"] = ["raster_decode", "pixel_dimensions", "x_y_dpi"]
     return issues, info
 
 
-def _check_pdf_fonts(path: str) -> list[tuple[str, str]]:
-    """检查 PDF 的字体嵌入类型——多家期刊拒收 Type 3 (CFF outlines)。"""
-    issues: list[tuple[str, str]] = []
+def _check_pdf_fonts(path):
     try:
         from pypdf import PdfReader
     except ImportError:
-        try:
-            from PyPDF2 import PdfReader  # noqa: F401
-        except ImportError:
-            issues.append(("INFO",
-                           "pypdf / PyPDF2 未安装，跳过字体嵌入类型检查。"
-                           "pip install pypdf 后可启用。"))
-            return issues
+        return [("UNKNOWN", "pypdf unavailable; PDF font checks did not run.")]
+    issues, visited, checked = [], set(), set()
+
+    def resolve(obj):
+        return obj.get_object() if hasattr(obj, "get_object") else obj
+
+    def inspect_font(obj):
+        font = resolve(obj)
+        key = (getattr(obj, "idnum", None), getattr(obj, "generation", None)) if hasattr(obj, "idnum") else id(font)
+        if key in checked:
+            return
+        checked.add(key)
+        name, subtype = str(font.get("/BaseFont", "unnamed")), str(font.get("/Subtype", ""))
+        if subtype == "/Type3":
+            issues.append(("FAIL", f"Type 3 font: {name}. Re-export with embedded TrueType for the editable workflow."))
+            return
+        descendants = font.get("/DescendantFonts")
+        if descendants:
+            for child in resolve(descendants):
+                inspect_font(child)
+            return
+        desc = resolve(font.get("/FontDescriptor"))
+        embedded = [resolve(desc.get(k)) for k in ("/FontFile", "/FontFile2", "/FontFile3") if desc and k in desc]
+        if not embedded or not any(hasattr(stream, "get_data") and stream.get_data() for stream in embedded):
+            issues.append(("FAIL", f"Font not embedded: {name} ({subtype})."))
+
+    def walk(obj):
+        resources = resolve(obj)
+        if not resources:
+            return
+        key = (getattr(obj, "idnum", None), getattr(obj, "generation", None)) if hasattr(obj, "idnum") else id(resources)
+        if key in visited:
+            return
+        visited.add(key)
+        fonts = resolve(resources.get("/Font"))
+        for font in (fonts or {}).values():
+            inspect_font(font)
+        for category in ("/XObject", "/Pattern"):
+            objects = resolve(resources.get(category))
+            for obj in (objects or {}).values():
+                nested = resolve(obj)
+                if nested.get("/Resources"):
+                    walk(nested.get("/Resources"))
 
     try:
-        reader = PdfReader(path)
-    except Exception as e:
-        issues.append(("WARN", f"PDF 无法解析以检查字体：{e}"))
-        return issues
-
-    bad_fonts: list[str] = []
-    not_embedded: list[str] = []
-    for page in reader.pages:
-        try:
-            resources = page.get("/Resources")
-            if not resources:
-                continue
-            fonts = resources.get("/Font")
-            if not fonts:
-                continue
-            for fname, fobj in fonts.items():
-                font = fobj.get_object()
-                subtype = str(font.get("/Subtype", ""))
-                base = str(font.get("/BaseFont", "?"))
-                descriptor = font.get("/FontDescriptor")
-                if descriptor:
-                    descriptor = descriptor.get_object()
-                    embedded = any(k in descriptor for k in
-                                   ("/FontFile", "/FontFile2", "/FontFile3"))
-                else:
-                    embedded = False
-                if "Type3" in subtype:
-                    bad_fonts.append(f"{base} ({subtype})")
-                elif not embedded and "Type1" not in subtype:
-                    not_embedded.append(base)
-        except Exception:
-            continue
-    if bad_fonts:
-        issues.append((
-            "FAIL",
-            f"PDF 中含 Type 3 字体: {', '.join(set(bad_fonts))[:200]}. "
-            "Type 3 字体放大后会糊，多家期刊拒收。"
-            "在 matplotlib 中设 rcParams['pdf.fonttype'] = 42 重出图。"
-        ))
-    if not_embedded:
-        issues.append((
-            "WARN",
-            f"PDF 中以下字体可能未嵌入: {', '.join(set(not_embedded))[:200]}. "
-            "导致他人电脑打开变成替代字体。"
-        ))
+        reader = PdfReader(path, strict=True)
+        if reader.is_encrypted and not reader.decrypt(""):
+            return [("UNKNOWN", "Encrypted PDF could not be inspected.")]
+        if not reader.pages:
+            return [("FAIL", "PDF has no pages.")]
+        for page in reader.pages:
+            walk(page.get("/Resources"))
+    except Exception as exc:
+        issues.append(("UNKNOWN", f"PDF font traversal incomplete: {exc}"))
     return issues
 
 
-def _check_svg(path: str) -> list[tuple[str, str]]:
-    """SVG 简检：警告 base64 嵌入的位图（破坏矢量优势）。"""
-    issues: list[tuple[str, str]] = []
+def _check_pdf(path, min_dpi, target_inches):
+    issues = _check_pdf_fonts(path)
+    info = {"category": "pdf_container", "checks": ["pdf_fonts"]}
     try:
-        with open(path, encoding="utf-8", errors="ignore") as f:
-            head = f.read(50000)
-    except Exception as e:
-        issues.append(("WARN", f"SVG 读失败: {e}"))
-        return issues
-    if "data:image/png;base64" in head or "data:image/jpeg;base64" in head:
-        issues.append(("WARN",
-                       "SVG 中包含 base64 嵌入的位图——会丢失矢量优势。"
-                       "检查是否在 plot 中误用了 imshow 或图像贴图。"))
-    return issues
-
-
-def check_figure(path: str, min_dpi: int = 300,
-                 target_inches: tuple[float, float] | None = None
-                 ) -> tuple[list[tuple[str, str]], dict]:
-    """
-    审计一张图。返回 (issues, info)。
-    issues: [(severity, message), ...]; severity ∈ {INFO, WARN, FAIL}
-    info: 元数据字典（格式、像素、DPI 等）
-    """
-    issues: list[tuple[str, str]] = []
-    info: dict[str, Any] = {"path": path}
-
-    if not os.path.exists(path):
-        return [("FAIL", f"文件不存在: {path}")], info
-
-    ext = _ext(path)
-    info["ext"] = ext
-    info["size_bytes"] = os.path.getsize(path)
-
-    if ext in VECTOR_FORMATS:
-        info["category"] = "vector"
-        if ext == "pdf":
-            issues.extend(_check_pdf_fonts(path))
-        elif ext == "svg":
-            issues.extend(_check_svg(path))
-    elif ext in RASTER_OK_FORMATS or ext in JPEG_FORMATS:
-        sub_issues, sub_info = _check_raster(path, ext, min_dpi, target_inches)
-        issues.extend(sub_issues)
-        info.update(sub_info)
-    else:
-        issues.append(("WARN", f"未识别的扩展名: .{ext}"))
-
+        import fitz
+    except ImportError:
+        return issues + [("UNKNOWN", "PyMuPDF unavailable; PDF decode, size and image-DPI checks did not run.")], info
+    try:
+        with fitz.open(path) as doc:
+            if not doc.is_pdf or doc.page_count == 0:
+                return issues + [("FAIL", "Not a nonempty PDF document.")], info
+            if doc.needs_pass:
+                return issues + [("UNKNOWN", "PDF password required.")], info
+            if doc.is_repaired:
+                issues.append(("UNKNOWN", "PDF needed parser repair; re-export before release."))
+            info.update(pages=len(doc), page_inches=[], images=[])
+            for index, page in enumerate(doc):
+                size = (page.rect.width / 72, page.rect.height / 72)
+                info["page_inches"].append(size)
+                if target_inches and any(abs(a-b) > 0.01 for a, b in zip(size, target_inches)):
+                    issues.append(("FAIL", f"Page {index+1}: physical size {size} != target {target_inches}."))
+                page.get_pixmap(matrix=fitz.Matrix(0.2, 0.2))
+                for image in page.get_image_info():
+                    a, b, c, d, _, _ = image["transform"]
+                    w, h = math.hypot(a, b), math.hypot(c, d)
+                    if w <= 0 or h <= 0:
+                        issues.append(("UNKNOWN", "PDF image has a degenerate display transform."))
+                        continue
+                    dpi = (image["width"] * 72 / w, image["height"] * 72 / h)
+                    info["images"].append({"page": index+1, "pixels": [image["width"], image["height"]], "effective_dpi": dpi})
+                    if min(round(x) for x in dpi) < min_dpi:
+                        issues.append(("FAIL", f"Page {index+1}: embedded image effective DPI {dpi} < {min_dpi}."))
+            info["checks"] += ["pdf_decode", "page_dimensions", "embedded_image_dpi"]
+    except Exception as exc:
+        issues.append(("FAIL", f"Invalid or unrenderable PDF: {exc}"))
     return issues, info
 
 
-def print_report(path: str, issues: list, info: dict) -> str:
-    """以可读格式打印一张图的审计结果，返回 overall verdict 字符串。"""
+def _check_svg(path):
+    issues = []
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = handle.read()
+        # Matplotlib emits a standard SVG public DOCTYPE without an entity subset.
+        if "<!ENTITY" in data.upper() or re.search(r"<!DOCTYPE\s+[^>]*\[", data, re.IGNORECASE):
+            return [("UNKNOWN", "SVG custom entities are not supported by this checker.")]
+        root = ET.fromstring(data)
+        if root.tag.split("}")[-1] != "svg":
+            return [("FAIL", "XML root is not svg.")]
+        for element in root.iter():
+            tag = element.tag.split("}")[-1]
+            if tag == "image":
+                issues.append(("UNKNOWN", "SVG contains a raster/external image; verify effective resolution separately."))
+            if tag in {"script", "foreignObject"}:
+                issues.append(("FAIL", f"Active/foreign SVG content: {tag}."))
+    except Exception as exc:
+        issues.append(("FAIL", f"Invalid SVG: {exc}"))
+    return issues
+
+
+def check_figure(path, min_dpi=300, target_inches=None):
+    path = os.fspath(path)
+    info = {"path": path}
+    if not math.isfinite(min_dpi) or min_dpi <= 0:
+        raise ValueError("min_dpi must be positive")
+    if target_inches and (len(target_inches) != 2 or not all(math.isfinite(v) and v > 0 for v in target_inches)):
+        raise ValueError("target_inches must contain two positive finite values")
+    if not os.path.isfile(path):
+        return [("FAIL", f"File not found: {path}")], info
+    ext = os.path.splitext(path)[1].lower().lstrip(".")
+    info.update(ext=ext, size_bytes=os.path.getsize(path))
+    if not info["size_bytes"]:
+        return [("FAIL", "Empty file.")], info
+    if ext in RASTER_OK_FORMATS | JPEG_FORMATS:
+        issues, extra = _check_raster(path, ext, min_dpi, target_inches)
+        info.update(extra)
+    elif ext == "pdf":
+        issues, extra = _check_pdf(path, min_dpi, target_inches)
+        info.update(extra)
+    elif ext == "svg":
+        issues = _check_svg(path)
+        info.update(category="svg_container", checks=["svg_xml", "embedded_content"])
+    elif ext == "eps":
+        with open(path, "rb") as handle:
+            header = handle.read(4096)
+        issues = ([("FAIL", "Invalid EPS header.")] if not header.startswith(b"%!PS-Adobe") or b"EPSF" not in header
+                  else [("UNKNOWN", "EPS only header-checked; render and inspect with an EPS-capable tool.")])
+    else:
+        issues = [("UNKNOWN", f"Unsupported extension: {ext}")]
+    return issues, info
+
+
+def print_report(path, issues, info):
     print(f"\n--- {path} ---")
-    if "category" in info:
-        print(f"  category: {info['category']}  ext: {info['ext']}  "
-              f"size: {info.get('size_bytes', '?')} B")
-    if info.get("size_px"):
-        print(f"  pixels: {info['size_px'][0]}x{info['size_px'][1]}  "
-              f"dpi: {info.get('dpi')}")
-
+    print(f"  checks: {info.get('checks', [])}")
     if not issues:
-        print("  [PASS] 无问题。")
+        print("  [PASS] Implemented checks passed; scientific and visual review still required.")
         return "PASS"
-
-    max_sev = max(SEVERITY[s] for s, _ in issues)
-    verdict = {2: "FAIL", 1: "WARN", 0: "INFO"}[max_sev]
-    for severity, msg in sorted(issues, key=lambda x: -SEVERITY[x[0]]):
-        print(f"  [{severity}] {msg}")
+    verdict = max(issues, key=lambda item: SEVERITY[item[0]])[0]
+    for severity, message in sorted(issues, key=lambda item: -SEVERITY[item[0]]):
+        print(f"  [{severity}] {message}")
     print(f"  >>> verdict: {verdict}")
     return verdict
 
 
-def _cli() -> int:
-    p = argparse.ArgumentParser(description="scipilot-figure-skill compliance checker")
-    p.add_argument("paths", nargs="+", help="图文件路径，可用 glob")
+def _cli():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("paths", nargs="+")
     p.add_argument("--min-dpi", type=int, default=300)
-    p.add_argument("--width-in", type=float, help="目标宽度(英寸)")
-    p.add_argument("--height-in", type=float, help="目标高度(英寸)")
-    p.add_argument("--strict", action="store_true",
-                   help="任意 FAIL 即 exit code 2")
+    p.add_argument("--width-in", type=float)
+    p.add_argument("--height-in", type=float)
+    p.add_argument("--strict", action="store_true", help="Exit 2 on FAIL or UNKNOWN; WARN is not an approval.")
     args = p.parse_args()
-
-    target = None
-    if args.width_in and args.height_in:
-        target = (args.width_in, args.height_in)
-
-    expanded: list[str] = []
-    for pat in args.paths:
-        m = glob.glob(pat)
-        expanded.extend(m if m else [pat])
-
-    any_fail = False
-    for path in expanded:
-        issues, info = check_figure(path, min_dpi=args.min_dpi, target_inches=target)
-        verdict = print_report(path, issues, info)
-        if verdict == "FAIL":
-            any_fail = True
-
-    print()
-    if args.strict and any_fail:
-        print("[scipilot-figure-skill] strict mode: at least one FAIL — exit 2")
-        return 2
-    return 0
+    if (args.width_in is None) != (args.height_in is None):
+        p.error("provide both --width-in and --height-in")
+    target = (args.width_in, args.height_in) if args.width_in is not None else None
+    blocked = False
+    try:
+        for pattern in args.paths:
+            for path in glob.glob(pattern) or [pattern]:
+                issues, info = check_figure(path, args.min_dpi, target)
+                verdict = print_report(path, issues, info)
+                blocked |= verdict in {"FAIL", "UNKNOWN"}
+    except ValueError as exc:
+        p.error(str(exc))
+    return 2 if args.strict and blocked else 0
 
 
 if __name__ == "__main__":

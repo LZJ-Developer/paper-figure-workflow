@@ -5,9 +5,11 @@ Pillow>=10.0
 numpy>=1.24
 pandas>=2.0
 scipy>=1.10
+pypdf>=4.0
+PyMuPDF>=1.23
+openpyxl>=3.1
 
 # Optional enhancements (skill degrades gracefully if missing)
 # SciencePlots>=2.1
-# pypdf>=4.0
 # kaleido>=0.2.1
-# PyMuPDF>=1.23      # only for visual_qa.render_preview() of already-saved PDFs
+# xlrd>=2.0         # only for legacy .xls input
