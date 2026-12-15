@@ -4,6 +4,10 @@
 
 这是 [guandu52-oss/paper-figure-workflow](https://github.com/guandu52-oss/paper-figure-workflow) 的个人 fork，保留上游历史与许可证。参考调研、PPT 素材边界与绘图工具修复见当前技能及代码。
 
+**共同选图**时，每个候选先对照具体期刊 panel，再用项目证据独立重绘。所有候选汇入同一份 PDF 的末页整图，作者和合作者决定取舍。详见[选图与核验](references/panel-planning.md)。
+
+> 用 $paper-figure-workflow 继续完善 Fig. 1。先做加法，把不同论文的构图用到合适的候选中。保留相近方案和已保存的勾选，更新同一份选图册。
+
 ## 安装
 
 ```sh
@@ -26,7 +30,7 @@ python -m pip install -r resources/scipilot/requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-回归测试覆盖数据剖析、无效文件与缺解析依赖、PDF 字体、有效 DPI、导出尺寸和灰度预览等已复现问题。PPT 双输出示例及运行依赖见 [PPT 交付说明](references/editable-ppt.md)；示例使用合成数据，仅用于验证技术路径。原生 PowerPoint 打开、编辑、保存重开和视觉核验仍需在目标环境执行。仓库不配置 CI。
+回归测试覆盖选图册中的候选复用、重排与勾选保留，以及数据剖析、无效文件与缺解析依赖、PDF 字体、有效 DPI、导出尺寸和灰度预览等已复现问题。PPT 双输出示例及运行依赖见 [PPT 交付说明](references/editable-ppt.md)；示例使用合成数据，仅用于验证技术路径。原生 PowerPoint 打开、编辑、保存重开和视觉核验仍需在目标环境执行。仓库不配置 CI。
 
 ## 许可
 
