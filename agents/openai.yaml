@@ -1,3 +1,3 @@
 interface:
   display_name: "论文参考驱动的科研绘图"
-  short_description: "按期刊子图重绘真实数据，汇总候选供作者选图，精修投稿图与可编辑 PPT"
+  short_description: "先复刻期刊版式并排验收，再换真实数据，三栏选图并组装主图"
