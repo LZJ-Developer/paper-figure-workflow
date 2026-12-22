@@ -27,6 +27,7 @@ class ReviewBookTests(unittest.TestCase):
         triple=False,
         split=False,
         same=False,
+        originals=(),
     ):
         path = self.root / name
         with pdf.open() as doc, pdf.open() as parts:
@@ -37,17 +38,23 @@ class ReviewBookTests(unittest.TestCase):
             proof = doc.new_page()
             for i, key in enumerate(ids):
                 top = 120 * i
-                proof.show_pdf_page(pdf.Rect(120, top, 200, top + 100), parts, i)
+                proof.show_pdf_page(pdf.Rect(220, top, 300, top + 100), parts, i)
                 if triple:
                     # Draw the middle column last and share a layout across rows.
                     proof.show_pdf_page(
-                        pdf.Rect(10, top, 80, top + 100), parts, i if same else len(ids)
+                        pdf.Rect(110, top, 180, top + 100), parts, i if same else len(ids)
+                    )
+                if key in originals:
+                    tile = pdf.Pixmap(pdf.csRGB, pdf.IRect(0, 0, 16, 16), False)
+                    tile.clear_with(100)
+                    proof.insert_image(
+                        pdf.Rect(5, top + 25, 75, top + 95), pixmap=tile
                     )
                 box = pdf.Widget()
                 box.field_name = key
                 box.field_type = pdf.PDF_WIDGET_TYPE_CHECKBOX
                 box.field_value = key == selected
-                box.rect = pdf.Rect(90, top + 20, 110, top + 40)
+                box.rect = pdf.Rect(190, top + 20, 210, top + 40)
                 proof.add_widget(box)
             page = doc.new_page()
             for i, key in enumerate(layout):
@@ -98,3 +105,14 @@ class ReviewBookTests(unittest.TestCase):
     def test_missing_replica(self):
         with self.assertRaisesRegex(ValueError, "checkbox"):
             check(self.book("missing.pdf"), columns=3)
+
+    def test_original_required_per_row_only_in_strict_mode(self):
+        missing = self.book("missing-original.pdf", triple=True, originals=("A",))
+        self.assertEqual(check(missing, columns=3), 2)
+        with self.assertRaisesRegex(ValueError, "row 2.*original image"):
+            check(missing, columns=3, require_original=True)
+        with self.assertRaisesRegex(ValueError, "columns 3"):
+            check(missing, require_original=True)
+        complete = self.book("all.pdf", triple=True, originals=("A", "B"))
+        old = self.book("legacy.pdf")
+        self.assertEqual(check(complete, old, columns=3, require_original=True), 2)

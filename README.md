@@ -1,14 +1,18 @@
 # paper-figure-workflow
 
-用真实研究结果制作论文图，支持协作选图、整图拼版与可编辑 PPT。每个新候选按五步推进。
+用真实研究结果制作论文图，支持协作选图、整图拼版与可编辑 PPT。围绕读者应形成的判断，按八步完成一张主图。
 
-**复刻版式 → 并排验收 → 替换科研内容 → 按课题调整 → 组合主图**
+**明确卖点 → 寻找期刊参考 → 忠实复刻 → 验收复刻质量 → 替换科研内容 → 有依据地创新 → 组合主图 → Reader-First 验收**
 
 | Original · 期刊原图 | Replica · 版式复刻 | Adaptation · 课题适配 |
 | --- | --- | --- |
 | 看懂原文如何组织比较 | 同尺度检查构图、字形、线宽、配色、图例和留白 | 复用验收后的布局，换入真实数据、操作或示意关系 |
 
-版式尽量 1:1。中栏允许简化点云、组织纹理和图标，保留判断信息密度所需的内容。只从右栏组装主图。详见[主技能](SKILL.md)、[复刻验收](references/reference-first.md#版式复刻与验收)和 [PPT 编辑能力边界](references/editable-ppt.md)。
+版式尽量 1:1。先对照左、中两栏，复刻通过后再用同一模板接入真实数据。复杂科研素材可在许可范围内用于中栏的内部版式验证。参考不合适就继续找，避免画完项目图才补出处。
+
+每图沿用一份 `FigX-comparison.pdf`，末页从右栏组装推荐主图，配套可编辑 PPTX。用独立 Agent [盲读](references/panel-planning.md#独立盲读)，检验陌生读者能否看懂研究操作与科学价值。
+
+详见[主技能](SKILL.md)、[复刻验收](references/reference-first.md#版式复刻与验收)和 [PPT 编辑能力边界](references/editable-ppt.md)。
 
 这是 [guandu52-oss/paper-figure-workflow](https://github.com/guandu52-oss/paper-figure-workflow) 的个人 fork，保留上游历史与许可证。参考调研、PPT 素材边界与绘图工具修复见当前技能及代码。
 

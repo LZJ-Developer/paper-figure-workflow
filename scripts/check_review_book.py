@@ -7,7 +7,11 @@ from pathlib import Path
 import pymupdf as pdf
 
 
-def read_book(path, *, selections_only=False, columns=2, compositions=1):
+def read_book(
+    path, *, selections_only=False, columns=2, compositions=1, require_original=False
+):
+    if require_original and columns != 3:
+        raise ValueError("Original image check requires --columns 3")
     if columns not in (2, 3) or compositions < 1:
         raise ValueError("Expected two or three columns and at least one composition")
     with pdf.open(path) as doc:
@@ -57,6 +61,14 @@ def read_book(path, *, selections_only=False, columns=2, compositions=1):
                 continue
             # Paint order may differ from visual order. Each row starts at its
             # checkbox and ends just above the next one.
+            originals = []
+            if require_original:
+                # Exclude images inside a replica or an adaptation. Use the
+                # unrotated page coordinates returned by get_image_info().
+                bounds = page.rect * page.derotation_matrix
+                originals = [
+                    pdf.Rect(info["bbox"]) & bounds for info in page.get_image_info()
+                ]
             starts = sorted(box.rect.y0 for box in boxes) + [page.rect.height]
             for index_in_page, top in enumerate(starts[:-1]):
                 bottom = starts[index_in_page + 1]
@@ -68,6 +80,18 @@ def read_book(path, *, selections_only=False, columns=2, compositions=1):
                     raise ValueError(
                         f"Page {index + 1} needs a replica and adaptation per row"
                     )
+                if require_original:
+                    middle = row[0][1]
+                    if not any(
+                        not image.is_empty
+                        and image.x1 <= middle.x0 + 0.5
+                        and top <= (image.y0 + image.y1) / 2 < bottom
+                        for image in originals
+                    ):
+                        raise ValueError(
+                            f"Page {index + 1} row {index_in_page + 1} "
+                            "needs a left-column original image"
+                        )
                 replicas.add(row[0][0])
                 proofs.append(row[1][0])
 
@@ -96,8 +120,14 @@ def check(
     columns=2,
     compositions=1,
     previous_compositions=None,
+    require_original=False,
 ):
-    states = read_book(current, columns=columns, compositions=compositions)
+    states = read_book(
+        current,
+        columns=columns,
+        compositions=compositions,
+        require_original=require_original,
+    )
     old_count = compositions if previous_compositions is None else previous_compositions
     old = (
         read_book(previous, selections_only=True, compositions=old_count)
@@ -117,6 +147,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("current", type=Path)
     parser.add_argument("--previous", type=Path)
+    parser.add_argument(
+        "--require-original",
+        action="store_true",
+        help="With --columns 3, require an embedded image left of each replica.",
+    )
     parser.add_argument("--retired", action="append", default=[], metavar="ID")
     parser.add_argument(
         "--columns",
@@ -140,6 +175,7 @@ if __name__ == "__main__":
             args.previous,
             args.retired,
             columns=args.columns,
+            require_original=args.require_original,
             compositions=args.compositions,
             previous_compositions=args.previous_compositions,
         )
